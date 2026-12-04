@@ -1,33 +1,23 @@
-plugins {
-    id 'com.android.application'
-}
+plugins { id "com.android.application" }
 
 android {
-    namespace 'ir.hossein.zare.videocompressor'
-    compileSdk 34
-
-    defaultConfig {
+    namespace "ir.hossein.zare.videocompressor"
+    compileSdk 35
+    defaultConfig { 
         applicationId "ir.hossein.zare.videocompressor"
         minSdk 24
-        targetSdk 34
-        versionCode 1
-        versionName "1.0"
-    }
-
-    buildTypes {
-        release {
-            minifyEnabled false
-        }
+        targetSdk 35 
+        versionCode 1 
+        versionName "1.0" 
     }
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
     }
 }
 
 dependencies {
-    implementation 'androidx.appcompat:appcompat:1.6.1'
-    implementation 'androidx.media3:media3-transformer:1.2.1'
-    implementation 'androidx.media3:media3-effect:1.2.1'
-    implementation 'androidx.media3:media3-common:1.2.1'
+    implementation "androidx.media3:media3-transformer:1.2.1"
+    implementation "androidx.media3:media3-effect:1.2.1"
+    implementation "androidx.media3:media3-common:1.2.1"
 }
