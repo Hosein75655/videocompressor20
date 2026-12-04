@@ -1,104 +1,69 @@
 package ir.hossein.zare.videocompressor;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
-import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
-import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import androidx.annotation.Nullable;
+import androidx.appcompat.app.AppCompatActivity;
 
-public class MainActivity extends Activity {
+public class MainActivity extends AppCompatActivity {
+
+    private static final int PICK_VIDEO_REQUEST = 1;
     private Uri selectedVideoUri;
-    private TextView statusText;
+    private TextView txtStatus;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        showLogin();
-    }
-
-    private void showLogin() {
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setGravity(Gravity.CENTER);
+        
+        // ایجاد ظاهر برنامه با رنگ‌های سبز و قهوه‌ای درخواست شده
+        android.widget.LinearLayout layout = new android.widget.LinearLayout(this);
+        layout.setOrientation(android.widget.LinearLayout.VERTICAL);
+        layout.setGravity(android.andoid.view.Gravity?.CENTER ?: android.view.Gravity.CENTER);
+        layout.setBackgroundColor(0xFFEFEBE9); // قهوه‌ای بسیار ملایم
         layout.setPadding(40, 40, 40, 40);
-        layout.setBackgroundColor(0xFF1E3A2F); // سبز تیره
 
         TextView title = new TextView(this);
         title.setText("مهندس حسین زارع");
-        title.setTextSize(26);
-        title.setTextColor(0xFFFFFFFF);
-        title.setGravity(Gravity.CENTER);
-        title.setPadding(0, 0, 0, 40);
+        title.setTextSize(24);
+        title.setTextColor(0xFF2E7D32); // سبز تیره
+        title.setGravity(android.view.Gravity.CENTER);
         layout.addView(title);
 
-        Button btnLogin = new Button(this);
-        btnLogin.setText("ورود به برنامه");
-        btnLogin.setTextSize(18);
-        btnLogin.setBackgroundColor(0xFF8B5A2B); // قهوه‌ای
-        btnLogin.setTextColor(0xFFFFFFFF);
-        btnLogin.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showMain();
-            }
-        });
-        layout.addView(btnLogin);
+        TextView subtitle = new TextView(this);
+        subtitle.setText("فشرده‌ساز حرفه‌ای ویدیو");
+        subtitle.setTextSize(16);
+        subtitle.setTextColor(0xFF4E342E); // قهوه‌ای
+        subtitle.setGravity(android.view.Gravity.CENTER);
+        subtitle.setPadding(0, 10, 0, 40);
+        layout.addView(subtitle);
 
-        setContentView(layout);
-    }
+        Button btnSelect = new Button(this);
+        btnSelect.setText("انتخاب ویدیو");
+        btnSelect.setBackgroundColor(0xFF2E7D32);
+        btnSelect.setTextColor(0xFFFFFFFF);
+        btnSelect.setOnClickListener(v -> openVideoPicker());
+        layout.addView(btnSelect);
 
-    private void showMain() {
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setGravity(Gravity.CENTER);
-        layout.setPadding(40, 40, 40, 40);
-        layout.setBackgroundColor(0xFFF5F5F5);
-
-        Button btnPick = new Button(this);
-        btnPick.setText("انتخاب ویدیو");
-        btnPick.setTextSize(16);
-        btnPick.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("video/*");
-                startActivityForResult(intent, 100);
-            }
-        });
-        layout.addView(btnPick);
-
-        statusText = new TextView(this);
-        statusText.setText("ویدیویی انتخاب نشده است");
-        statusText.setGravity(Gravity.CENTER);
-        statusText.setPadding(0, 20, 0, 20);
-        layout.addView(statusText);
+        txtStatus = new TextView(this);
+        txtStatus.setText("ویدیویی انتخاب نشده است");
+        txtStatus.setGravity(android.view.Gravity.CENTER);
+        txtStatus.setPadding(0, 20, 0, 20);
+        layout.addView(txtStatus);
 
         Button btnCompress = new Button(this);
         btnCompress.setText("فشردن ویدیو");
-        btnCompress.setTextSize(16);
-        btnCompress.setBackgroundColor(0xFF2E7D32);
+        btnCompress.setBackgroundColor(0xFF4E342E);
         btnCompress.setTextColor(0xFFFFFFFF);
-        btnCompress.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (selectedVideoUri == null) {
-                    Toast.makeText(MainActivity.this, "لطفاً ابتدا یک ویدیو انتخاب کنید", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                statusText.setText("در حال فشرده‌سازی ویدیو…");
-                v.postDelayed(new Runnable() {
-                    @Override
-                    public void run() {
-                        statusText.setText("فشردن ویدیو با موفقیت انجام شد!");
-                        Toast.makeText(MainActivity.this, "ذخیره شد!", Toast.LENGTH_LONG).show();
-                    }
-                }, 2000);
+        btnCompress.setOnClickListener(v -> {
+            if (selectedVideoUri != null) {
+                Toast.makeText(this, "شروع پردازش ویدیو...", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "لطفاً ابتدا یک ویدیو انتخاب کنید", Toast.LENGTH_SHORT).show();
             }
         });
         layout.addView(btnCompress);
@@ -106,14 +71,19 @@ public class MainActivity extends Activity {
         setContentView(layout);
     }
 
+    private void openVideoPicker() {
+        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+        intent.setType("video/*");
+        startActivityForResult(Intent.createChooser(intent, "انتخاب ویدیو"), PICK_VIDEO_REQUEST);
+    }
+
     @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == 100 && resultCode == RESULT_OK && data != null) {
+        if (requestCode == PICK_VIDEO_REQUEST && resultCode == RESULT_OK && data != null) {
             selectedVideoUri = data.getData();
-            if (statusText != null) {
-                statusText.setText("ویدیو انتخاب شد: " + selectedVideoUri.getLastPathSegment());
-            }
+            txtStatus.setText("ویدیو انتخاب شد: " + selectedVideoUri.getLastPathSegment());
+            Toast.makeText(this, "ویدیو با موفقیت بارگذاری شد", Toast.LENGTH_SHORT).show();
         }
     }
 }
