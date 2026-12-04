@@ -704,6 +704,7 @@ public class MainActivity extends Activity {
                     // Activity is finishing.
                 }
             }
+            
             executor.shutdown();
         }
 
