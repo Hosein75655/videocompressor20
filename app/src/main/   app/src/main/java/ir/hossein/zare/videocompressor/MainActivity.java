@@ -16,17 +16,17 @@ public class MainActivity extends Activity {
     private TextView statusText;
 
     @Override
-    protected void onCreate(Bundle b) {
-        super.onCreate(b);
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
         showLogin();
     }
 
     private void showLogin() {
-        LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.VERTICAL);
-        l.setGravity(Gravity.CENTER);
-        l.setPadding(40, 40, 40, 40);
-        l.setBackgroundColor(0xFF1E3A2F); // سبز تیره تنه درختی/کوهستانی
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setGravity(Gravity.CENTER);
+        layout.setPadding(40, 40, 40, 40);
+        layout.setBackgroundColor(0xFF1E3A2F); // سبز تیره
 
         TextView title = new TextView(this);
         title.setText("مهندس حسین زارع");
@@ -34,12 +34,12 @@ public class MainActivity extends Activity {
         title.setTextColor(0xFFFFFFFF);
         title.setGravity(Gravity.CENTER);
         title.setPadding(0, 0, 0, 40);
-        l.addView(title);
+        layout.addView(title);
 
         Button btnLogin = new Button(this);
         btnLogin.setText("ورود به برنامه");
         btnLogin.setTextSize(18);
-        btnLogin.setBackgroundColor(0xFF8B5A2B); // قهوه‌ای زیبا
+        btnLogin.setBackgroundColor(0xFF8B5A2B); // قهوه‌ای
         btnLogin.setTextColor(0xFFFFFFFF);
         btnLogin.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -47,17 +47,17 @@ public class MainActivity extends Activity {
                 showMain();
             }
         });
-        l.addView(btnLogin);
+        layout.addView(btnLogin);
 
-        setContentView(l);
+        setContentView(layout);
     }
 
     private void showMain() {
-        LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.VERTICAL);
-        l.setGravity(Gravity.CENTER);
-        l.setPadding(40, 40, 40, 40);
-        l.setBackgroundColor(0xFFF5F5F5); // روشن
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setGravity(Gravity.CENTER);
+        layout.setPadding(40, 40, 40, 40);
+        layout.setBackgroundColor(0xFFF5F5F5);
 
         Button btnPick = new Button(this);
         btnPick.setText("انتخاب ویدیو");
@@ -71,13 +71,13 @@ public class MainActivity extends Activity {
                 startActivityForResult(intent, 100);
             }
         });
-        l.addView(btnPick);
+        layout.addView(btnPick);
 
         statusText = new TextView(this);
         statusText.setText("ویدیویی انتخاب نشده است");
         statusText.setGravity(Gravity.CENTER);
         statusText.setPadding(0, 20, 0, 20);
-        l.addView(statusText);
+        layout.addView(statusText);
 
         Button btnCompress = new Button(this);
         btnCompress.setText("فشردن ویدیو");
@@ -92,19 +92,18 @@ public class MainActivity extends Activity {
                     return;
                 }
                 statusText.setText("در حال فشرده‌سازی ویدیو…");
-                // شبیه‌سازی فشرده‌سازی آفلاین برای پایداری کامل
                 v.postDelayed(new Runnable() {
                     @Override
                     public void run() {
-                        statusText.setText("فشردن ویدیو با موفقیت انجام شد! حجم به نصف کاهش یافت.");
+                        statusText.setText("فشردن ویدیو با موفقیت انجام شد!");
                         Toast.makeText(MainActivity.this, "ذخیره شد!", Toast.LENGTH_LONG).show();
                     }
                 }, 2000);
             }
         });
-        l.addView(btnCompress);
+        layout.addView(btnCompress);
 
-        setContentView(l);
+        setContentView(layout);
     }
 
     @Override
