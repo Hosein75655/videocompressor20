@@ -2,17 +2,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="ir.hossein.zare.videocompressor">
 
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
-    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
-
     <application
         android:allowBackup="true"
         android:icon="@drawable/ic_launcher"
-        android:label="فشرده‌ساز زارع"
+        android:label="Zare Video Compressor"
         android:roundIcon="@drawable/ic_launcher"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
-        
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -24,4 +20,3 @@
     </application>
 
 </manifest>
-￼Enter
