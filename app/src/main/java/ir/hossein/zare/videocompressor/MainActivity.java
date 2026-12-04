@@ -1,29 +1,31 @@
 package ir.hossein.zare.videocompressor;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.database.Cursor;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
+import android.util.Log;
 import android.view.Gravity;
-import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.transformer.Composition;
 import androidx.media3.transformer.DefaultEncoderFactory;
-import androidx.media3.transformer.EditedMediaItem;
 import androidx.media3.transformer.ExportException;
 import androidx.media3.transformer.ExportResult;
 import androidx.media3.transformer.ProgressHolder;
@@ -32,240 +34,679 @@ import androidx.media3.transformer.VideoEncoderSettings;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
-import java.text.SimpleDateFormat;
-import java.util.Date;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
+/** Video compressor using Media3 Transformer 1.2.1. */
 public class MainActivity extends Activity {
+    private static final String TAG = "VideoCompressor";
+    private static final int PICK_VIDEO = 42;
+    private static final int LEGACY_STORAGE_PERMISSION = 43;
+    private static final int GREEN = 0xff276749;
+    private static final int BROWN = 0xff76543b;
 
-    private static final int PICK_VIDEO_REQUEST = 1001;
-    private Uri selectedVideoUri = null;
-    private TextView txtStatus;
-    private TextView txtVideoInfo;
-    private Button btnCompress;
-    private ProgressBar progressBar;
-    private Transformer transformer;
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    // متغیرهای نگه‌داری اطلاعات ویدیوی اصلی
-    private long originalBitrate = 0;
-    private long originalDurationMs = 0;
+    private Uri selected;
+    private TextView status;
+    private Button compress;
+    private Button cancel;
+
+    private volatile boolean jobActive;
+    private volatile boolean cancelRequested;
+    private volatile Transformer transformer;
+
+    private File temporaryOutput;
+    private long sourceBytes;
+
+    private final Runnable progressPoll = new Runnable() {
+        @Override
+        public void run() {
+            if (!jobActive || cancelRequested) return;
+
+            Transformer current = transformer;
+            if (current != null) {
+                ProgressHolder holder = new ProgressHolder();
+                try {
+                    int state = current.getProgress(holder);
+                    if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
+                        int percent = Math.max(0, Math.min(99, holder.progress));
+                        status.setText("در حال فشرده‌سازی… " + percent + "٪");
+                    }
+                } catch (RuntimeException ignored) {
+                    // Progress reporting is optional.
+                }
+            }
+
+            mainHandler.postDelayed(this, 500);
+        }
+    };
 
     @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
+    public void onCreate(Bundle state) {
+        super.onCreate(state);
+        showLogin();
+    }
 
-        // رنگ‌بندی طبق درخواست: سبز و قهوه‌ای
-        final int COLOR_BG = Color.parseColor("#F5F5DC"); // بژ/کرم روشن
-        final int COLOR_BROWN = Color.parseColor("#5C4033"); // قهوه‌ای شیک
-        final int COLOR_GREEN = Color.parseColor("#2E7D32"); // سبز استاندارد
+    private TextView text(String value, int size, int color) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(20, 18, 20, 18);
+        return view;
+    }
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
-        root.setPadding(50, 50, 50, 50);
-        root.setBackgroundColor(COLOR_BG);
+    private Button button(String value, int color) {
+        Button view = new Button(this);
+        view.setText(value);
+        view.setTextColor(Color.WHITE);
+        view.setBackgroundTintList(ColorStateList.valueOf(color));
+        return view;
+    }
 
-        TextView txtBrand = new TextView(this);
-        txtBrand.setText("مهندس حسین زارع");
-        txtBrand.setTextSize(24);
-        txtBrand.setTextColor(COLOR_BROWN);
-        txtBrand.setTypeface(null, Typeface.BOLD);
-        txtBrand.setGravity(Gravity.CENTER);
-        root.addView(txtBrand);
+    private LinearLayout layout() {
+        LinearLayout view = new LinearLayout(this);
+        view.setOrientation(LinearLayout.VERTICAL);
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(28, 24, 28, 24);
+        view.setBackgroundColor(0xfff6f4f0);
+        return view;
+    }
 
-        TextView txtTitle = new TextView(this);
-        txtTitle.setText("فشرده‌ساز حرفه‌ای ویدیو");
-        txtTitle.setTextSize(17);
-        txtTitle.setTextColor(COLOR_GREEN);
-        txtTitle.setGravity(Gravity.CENTER);
-        txtTitle.setPadding(0, 10, 0, 40);
-        root.addView(txtTitle);
+    private void showLogin() {
+        LinearLayout root = layout();
+        root.addView(text("فشرده‌ساز ویدیو", 26, GREEN));
+        root.addView(text("مهندس حسین زارع", 22, BROWN));
 
-        Button btnSelect = new Button(this);
-        btnSelect.setText("📁 انتخاب ویدیو از حافظه");
-        btnSelect.setBackgroundColor(COLOR_BROWN);
-        btnSelect.setTextColor(Color.WHITE);
-        btnSelect.setTextSize(16);
-        root.addView(btnSelect);
-
-        txtVideoInfo = new TextView(this);
-        txtVideoInfo.setText("هنوز ویدیویی انتخاب نشده است");
-        txtVideoInfo.setTextColor(Color.DKGRAY);
-        txtVideoInfo.setGravity(Gravity.CENTER);
-        txtVideoInfo.setPadding(0, 20, 0, 20);
-        root.addView(txtVideoInfo);
-
-        btnCompress = new Button(this);
-        btnCompress.setText("⚡ فشرده‌سازی هوشمند (کاهش ۵۰٪)");
-        btnCompress.setBackgroundColor(COLOR_GREEN);
-        btnCompress.setTextColor(Color.WHITE);
-        btnCompress.setTextSize(16);
-        btnCompress.setEnabled(false);
-        root.addView(btnCompress);
-
-        progressBar = new ProgressBar(this);
-        progressBar.setVisibility(View.GONE);
-        progressBar.setPadding(0, 30, 0, 0);
-        root.addView(progressBar);
-
-        txtStatus = new TextView(this);
-        txtStatus.setText("");
-        txtStatus.setTextColor(COLOR_BROWN);
-        txtStatus.setGravity(Gravity.CENTER);
-        txtStatus.setPadding(0, 20, 0, 0);
-        root.addView(txtStatus);
+        Button enter = button("ورود به برنامه", GREEN);
+        root.addView(enter);
+        enter.setOnClickListener(v -> showMain());
 
         setContentView(root);
-
-        btnSelect.setOnClickListener(v -> openVideoPicker());
-        btnCompress.setOnClickListener(v -> startSmartCompression());
     }
 
-    private void openVideoPicker() {
-        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-        intent.setType("video/*");
-        startActivityForResult(intent, PICK_VIDEO_REQUEST);
+    private void showMain() {
+        LinearLayout root = layout();
+        root.addView(text("فشرده‌سازی آفلاین ویدیو", 24, GREEN));
+
+        Button choose = button("انتخاب ویدیو", BROWN);
+        root.addView(choose);
+
+        status = text("هنوز ویدیویی انتخاب نشده است", 16, 0xff444444);
+        root.addView(status);
+
+        compress = button("فشرده‌سازی", GREEN);
+        root.addView(compress);
+        compress.setEnabled(false);
+
+        cancel = button("لغو", BROWN);
+        root.addView(cancel);
+        cancel.setEnabled(false);
+
+        root.addView(text("فایل کوچک‌تر در پوشه Movies ذخیره می‌شود.", 14, BROWN));
+
+        choose.setOnClickListener(v -> {
+            if (jobActive) return;
+
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.setType("video/*");
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            );
+            startActivityForResult(intent, PICK_VIDEO);
+        });
+
+        compress.setOnClickListener(v -> requestOrStart());
+        cancel.setOnClickListener(v -> cancelJob());
+
+        setContentView(root);
     }
 
     @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == PICK_VIDEO_REQUEST && resultCode == RESULT_OK && data != null) {
-            selectedVideoUri = data.getData();
-            if (selectedVideoUri != null) {
-                readVideoDetails(selectedVideoUri);
-                btnCompress.setEnabled(true);
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+
+        if (request == PICK_VIDEO
+                && result == RESULT_OK
+                && data != null
+                && data.getData() != null) {
+            selected = data.getData();
+
+            try {
+                int flags = data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION;
+                getContentResolver().takePersistableUriPermission(selected, flags);
+            } catch (SecurityException | IllegalArgumentException ignored) {
+                // Some document providers do not offer persistable permissions.
+            }
+
+            status.setText("ویدیو انتخاب شد: " + displayName(selected));
+            compress.setEnabled(true);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(
+            int request,
+            String[] permissions,
+            int[] grantResults
+    ) {
+        super.onRequestPermissionsResult(request, permissions, grantResults);
+
+        if (request == LEGACY_STORAGE_PERMISSION) {
+            if (Build.VERSION.SDK_INT < 29
+                    && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                beginJob();
+            } else {
+                compress.setEnabled(selected != null);
+                status.setText("برای ذخیره در Movies مجوز دسترسی لازم است.");
             }
         }
     }
 
-    // استخراج بیت‌ریت و مدت ویدیوی ورودی
-    private void readVideoDetails(Uri uri) {
+    private String displayName(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(
+                uri,
+                new String[]{OpenableColumns.DISPLAY_NAME},
+                null,
+                null,
+                null
+        )) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (column >= 0) {
+                    String name = cursor.getString(column);
+                    if (name != null) return name;
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Could not read display name", e);
+        }
+
+        return "ویدیو";
+    }
+
+    private void requestOrStart() {
+        if (jobActive || selected == null) return;
+
+        if (Build.VERSION.SDK_INT >= 23
+                && Build.VERSION.SDK_INT <= 28
+                && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                    new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE},
+                    LEGACY_STORAGE_PERMISSION
+            );
+            return;
+        }
+
+        beginJob();
+    }
+
+    private void beginJob() {
+        if (jobActive || selected == null) return;
+
+        jobActive = true;
+        cancelRequested = false;
+        compress.setEnabled(false);
+        cancel.setEnabled(true);
+        status.setText("آماده‌سازی و بررسی مشخصات ویدیو…");
+
+        final Uri input = selected;
+
+        executor.execute(() -> {
+            try {
+                SourceInfo info = inspectSource(input);
+                sourceBytes = info.bytes;
+                int videoBitrate = chooseVideoBitrate(info);
+
+                if (cancelRequested) throw new IOException("لغو شد");
+
+                temporaryOutput = File.createTempFile(
+                        "video_export_",
+                        ".mp4",
+                        getCacheDir()
+                );
+
+                runOnUiThread(() -> {
+                    if (cancelRequested) {
+                        finishCancelled();
+                        return;
+                    }
+
+                    status.setText("در حال فشرده‌سازی… ۰٪");
+                    startTransformer(input, videoBitrate, temporaryOutput);
+                    mainHandler.post(progressPoll);
+                });
+            } catch (Exception e) {
+                Log.e(TAG, "Could not prepare export", e);
+                runOnUiThread(() ->
+                        finishFailure("آماده‌سازی ناموفق بود: " + safeMessage(e))
+                );
+            }
+        });
+    }
+
+    private static final class SourceInfo {
+        long bytes;
+        long durationMs;
+        long bitrate;
+        int width;
+        int height;
+    }
+
+    private SourceInfo inspectSource(Uri uri) {
+        SourceInfo info = new SourceInfo();
+
+        try (Cursor cursor = getContentResolver().query(
+                uri,
+                new String[]{OpenableColumns.SIZE},
+                null,
+                null,
+                null
+        )) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(OpenableColumns.SIZE);
+                if (index >= 0 && !cursor.isNull(index)) {
+                    info.bytes = Math.max(0, cursor.getLong(index));
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Input size unavailable", e);
+        }
+
         MediaMetadataRetriever retriever = new MediaMetadataRetriever();
         try {
             retriever.setDataSource(this, uri);
-            String bitrateStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE);
-            String durationStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
-
-            if (bitrateStr != null) {
-                originalBitrate = Long.parseLong(bitrateStr);
-            } else {
-                originalBitrate = 2_000_000; // پیش‌فرض منطقی ۲ مگابیت
-            }
-
-            if (durationStr != null) {
-                originalDurationMs = Long.parseLong(durationStr);
-            }
-
-            long kbps = originalBitrate / 1000;
-            txtVideoInfo.setText("ویدیو انتخاب شد\nبیت‌ریت اصلی: " + kbps + " kbps");
+            info.durationMs = parsePositive(
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+            );
+            info.bitrate = parsePositive(
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
+            );
+            info.width = (int) parsePositive(
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+            );
+            info.height = (int) parsePositive(
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+            );
         } catch (Exception e) {
-            originalBitrate = 2_000_000;
-            txtVideoInfo.setText("ویدیو با موفقیت انتخاب شد");
+            Log.w(TAG, "Media metadata incomplete; using conservative fallback", e);
         } finally {
             try {
                 retriever.release();
-            } catch (Exception ignored) {}
+            } catch (RuntimeException ignored) {
+                // Nothing to release further.
+            }
+        }
+
+        return info;
+    }
+
+    private static long parsePositive(String value) {
+        if (value == null) return 0;
+
+        try {
+            long parsed = Long.parseLong(value);
+            return parsed > 0 ? parsed : 0;
+        } catch (NumberFormatException e) {
+            return 0;
         }
     }
 
-    private void startSmartCompression() {
-        if (selectedVideoUri == null) return;
+    private int chooseVideoBitrate(SourceInfo info) {
+        long estimatedVideo = 0;
 
-        btnCompress.setEnabled(false);
-        progressBar.setVisibility(View.VISIBLE);
-        txtStatus.setText("در حال فشرده‌سازی هوشمند...");
+        // Use measured aggregate bitrate, subtracting an approximate audio allowance.
+        if (info.bitrate > 0) {
+            estimatedVideo = Math.max(0, info.bitrate - 128_000L);
+        }
 
+        // Estimate bitrate from file size and duration if container bitrate is missing.
+        if (estimatedVideo <= 0 && info.bytes > 0 && info.durationMs > 0) {
+            long total = (info.bytes * 8_000L) / info.durationMs;
+            estimatedVideo = Math.max(0, total - 128_000L);
+        }
+
+        // Fallback for incomplete metadata.
+        if (estimatedVideo <= 0) {
+            long pixels = (long) Math.max(1, info.width) * Math.max(1, info.height);
+            estimatedVideo = info.width > 0 && info.height > 0
+                    ? Math.max(500_000L, pixels * 4L)
+                    : 2_000_000L;
+        }
+
+        // Target 82.5% of the estimated source video bitrate.
+        long target = Math.round(estimatedVideo * 0.825d);
+        target = Math.max(300_000L, Math.min(20_000_000L, target));
+
+        return (int) target;
+    }
+
+    private void startTransformer(Uri input, int videoBitrate, File output) {
         try {
-            File cacheDir = getCacheDir();
-            File tempOutputFile = new File(cacheDir, "compressed_temp.mp4");
-            if (tempOutputFile.exists()) {
-                tempOutputFile.delete();
-            }
+            VideoEncoderSettings videoSettings =
+                    new VideoEncoderSettings.Builder()
+                            .setBitrate(videoBitrate)
+                            .build();
 
-            // محاسبه بیت‌ریت هدف: دقیقاً ۵۰ درصد بیت‌ریت ورودی
-            // اما کنترل می‌کنیم حداقل 500Kbps و حداکثر 2.5Mbps باشد تا تعادل کیفیت و حجم به هم نخورد
-            int targetBitrate = (int) (originalBitrate * 0.50);
-            if (targetBitrate < 500_000) targetBitrate = 500_000; 
-            if (targetBitrate > 2_500_000) targetBitrate = 2_500_000;
+            DefaultEncoderFactory encoderFactory =
+                    new DefaultEncoderFactory.Builder(this)
+                            .setRequestedVideoEncoderSettings(videoSettings)
+                            .build();
 
-            VideoEncoderSettings encoderSettings = new VideoEncoderSettings.Builder()
-                    .setBitrate(targetBitrate)
-                    .build();
+            Transformer.Listener listener = new Transformer.Listener() {
+                @Override
+                public void onCompleted(Composition composition, ExportResult result) {
+                    mainHandler.removeCallbacks(progressPoll);
+                    executor.execute(() -> publishIfSmaller(output));
+                }
 
-            DefaultEncoderFactory encoderFactory = new DefaultEncoderFactory.Builder(this)
-                    .setRequestedVideoEncoderSettings(encoderSettings)
-                    .setEnableFallback(true)
-                    .build();
+                @Override
+                public void onError(
+                        Composition composition,
+                        ExportResult result,
+                        ExportException error
+                ) {
+                    mainHandler.removeCallbacks(progressPoll);
+                    Log.e(TAG, "Transformer export failed", error);
+                    runOnUiThread(() ->
+                            finishFailure("خطا در فشرده‌سازی: " + safeMessage(error))
+                    );
+                }
+            };
 
-            transformer = new Transformer.Builder(this)
+            Transformer current = new Transformer.Builder(this)
+                    .setEncoderFactory(encoderFactory)
                     .setVideoMimeType(MimeTypes.VIDEO_H264)
                     .setAudioMimeType(MimeTypes.AUDIO_AAC)
-                    .setEncoderFactory(encoderFactory)
-                    .addListener(new Transformer.Listener() {
-                        @Override
-                        public void onCompleted(Composition composition, ExportResult exportResult) {
-                            runOnUiThread(() -> {
-                                progressBar.setVisibility(View.GONE);
-                                saveToGallery(tempOutputFile);
-                            });
-                        }
-
-                        @Override
-                        public void onError(Composition composition, ExportResult exportResult, ExportException exportException) {
-                            runOnUiThread(() -> {
-                                progressBar.setVisibility(View.GONE);
-                                btnCompress.setEnabled(true);
-                                txtStatus.setText("خطا در پردازش ویدیو: " + exportException.getMessage());
-                            });
-                        }
-                    })
+                    .addListener(listener)
                     .build();
 
-            MediaItem mediaItem = MediaItem.fromUri(selectedVideoUri);
-            EditedMediaItem editedMediaItem = new EditedMediaItem.Builder(mediaItem).build();
-
-            transformer.start(editedMediaItem, tempOutputFile.getAbsolutePath());
-
+            transformer = current;
+            current.start(MediaItem.fromUri(input), output.getAbsolutePath());
         } catch (Exception e) {
-            progressBar.setVisibility(View.GONE);
-            btnCompress.setEnabled(true);
-            txtStatus.setText("خطای غیرمنتظره: " + e.getMessage());
+            Log.e(TAG, "Could not start transformer", e);
+            finishFailure("شروع فشرده‌سازی ناموفق بود: " + safeMessage(e));
         }
     }
 
-    private void saveToGallery(File tempFile) {
+    private void publishIfSmaller(File output) {
         try {
-            String timeStamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(new Date());
-            String fileName = "ZARE_COMPRESSED_" + timeStamp + ".mp4";
-
-            ContentValues values = new ContentValues();
-            values.put(MediaStore.Video.Media.DISPLAY_NAME, fileName);
-            values.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                values.put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/VideoCompressor");
+            if (cancelRequested) {
+                deleteQuietly(output);
+                runOnUiThread(this::finishCancelled);
+                return;
             }
 
-            Uri uri = getContentResolver().insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values);
-            if (uri != null) {
-                try (OutputStream os = getContentResolver().openOutputStream(uri);
-                     FileInputStream is = new FileInputStream(tempFile)) {
-                    byte[] buffer = new byte[8192];
-                    int bytesRead;
-                    while ((bytesRead = is.read(buffer)) != -1) {
-                        os.write(buffer, 0, bytesRead);
-                    }
-                }
-                long finalSizeMB = tempFile.length() / (1024 * 1024);
-                txtStatus.setText("✅ فشرده شد و در گالری ذخیره گردید.\nحجم نهایی: " + finalSizeMB + " مگابایت");
-                Toast.makeText(this, "ویدیو با موفقیت ذخیره شد!", Toast.LENGTH_LONG).show();
+            long compressed = output.length();
+            long original = sourceBytes;
+
+            if (original <= 0) original = querySize(selected);
+            if (compressed <= 0) throw new IOException("فایل خروجی خالی است");
+
+            if (original > 0 && compressed >= original) {
+                deleteQuietly(output);
+                runOnUiThread(() ->
+                        finishFailure("حجم خروجی کمتر نشد؛ فایل اصلی حفظ شد و خروجی ذخیره نشد.")
+                );
+                return;
             }
-            tempFile.delete();
+
+            if (Build.VERSION.SDK_INT >= 29) {
+                publishMediaStore(output);
+            } else {
+                publishLegacy(output);
+            }
+
+            deleteQuietly(output);
+
+            final long before = original;
+            final long after = compressed;
+
+            runOnUiThread(() -> {
+                String saving = before > 0
+                        ? String.format(
+                                Locale.US,
+                                " (کاهش %.1f٪)",
+                                (1d - (double) after / before) * 100d
+                        )
+                        : "";
+
+                finishSuccess(
+                        "فشرده‌سازی کامل شد؛ خروجی در Movies/VideoCompressor ذخیره شد"
+                                + saving
+                                + "."
+                );
+            });
         } catch (Exception e) {
-            txtStatus.setText("خطا در ذخیره در گالری: " + e.getMessage());
-        } finally {
-            btnCompress.setEnabled(true);
+            Log.e(TAG, "Could not publish output", e);
+            deleteQuietly(output);
+            runOnUiThread(() ->
+                    finishFailure("ذخیرهٔ خروجی ناموفق بود: " + safeMessage(e))
+            );
         }
+    }
+
+    private long querySize(Uri uri) {
+        if (uri == null) return 0;
+
+        try (Cursor cursor = getContentResolver().query(
+                uri,
+                new String[]{OpenableColumns.SIZE},
+                null,
+                null,
+                null
+        )) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(OpenableColumns.SIZE);
+                if (index >= 0 && !cursor.isNull(index)) {
+                    return Math.max(0, cursor.getLong(index));
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Could not query source size", e);
+        }
+
+        return 0;
+    }
+
+    private void publishMediaStore(File source) throws IOException {
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.Video.Media.DISPLAY_NAME, uniqueName());
+        values.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
+        values.put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/VideoCompressor");
+        values.put(MediaStore.Video.Media.IS_PENDING, 1);
+
+        Uri destination = getContentResolver().insert(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                values
+        );
+
+        if (destination == null) {
+            throw new IOException("ساخت فایل در MediaStore ناموفق بود");
+        }
+
+        boolean committed = false;
+
+        try {
+            copy(source, destination);
+
+            ContentValues done = new ContentValues();
+            done.put(MediaStore.Video.Media.IS_PENDING, 0);
+
+            if (getContentResolver().update(destination, done, null, null) < 1) {
+                throw new IOException("ثبت نهایی فایل ناموفق بود");
+            }
+
+            committed = true;
+        } finally {
+            if (!committed) {
+                getContentResolver().delete(destination, null, null);
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void publishLegacy(File source) throws IOException {
+        File movies = android.os.Environment.getExternalStoragePublicDirectory(
+                android.os.Environment.DIRECTORY_MOVIES
+        );
+        File folder = new File(movies, "VideoCompressor");
+
+        if (!folder.exists() && !folder.mkdirs() && !folder.isDirectory()) {
+            throw new IOException("ساخت پوشه Movies ناموفق بود");
+        }
+
+        File destination = new File(folder, uniqueName());
+
+        try {
+            if (!destination.createNewFile()) {
+                throw new IOException("نام فایل خروجی تکراری است");
+            }
+
+            try (InputStream input = new FileInputStream(source);
+                 OutputStream output = new FileOutputStream(destination)) {
+                byte[] buffer = new byte[64 * 1024];
+                int count;
+
+                while ((count = input.read(buffer)) != -1) {
+                    if (cancelRequested) throw new IOException("لغو شد");
+                    output.write(buffer, 0, count);
+                }
+
+                output.flush();
+            }
+
+            android.media.MediaScannerConnection.scanFile(
+                    this,
+                    new String[]{destination.getAbsolutePath()},
+                    new String[]{"video/mp4"},
+                    null
+            );
+        } catch (IOException e) {
+            // Remove only the incomplete file created by this operation.
+            if (destination.exists()) deleteQuietly(destination);
+            throw e;
+        }
+    }
+
+    private static String uniqueName() {
+        return "compressed_"
+                + System.currentTimeMillis()
+                + "_"
+                + java.util.UUID.randomUUID().toString().substring(0, 8)
+                + ".mp4";
+    }
+
+    private void copy(File source, Uri destination) throws IOException {
+        try (InputStream input = new FileInputStream(source);
+             OutputStream output = getContentResolver().openOutputStream(destination, "w")) {
+            if (output == null) throw new IOException("بازکردن فایل مقصد ممکن نشد");
+
+            byte[] buffer = new byte[64 * 1024];
+            int count;
+
+            while ((count = input.read(buffer)) != -1) {
+                if (cancelRequested) throw new IOException("لغو شد");
+                output.write(buffer, 0, count);
+            }
+
+            output.flush();
+        }
+    }
+
+    private void cancelJob() {
+        if (!jobActive) return;
+
+        cancelRequested = true;
+        cancel.setEnabled(false);
+        status.setText("در حال لغو…");
+
+        Transformer current = transformer;
+        if (current != null) {
+            try {
+                current.cancel();
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Transformer cancellation", e);
+            }
+        }
+
+        executor.execute(() -> {
+            File temp = temporaryOutput;
+            if (temp != null && !temp.exists()) {
+                runOnUiThread(this::finishCancelled);
+            }
+        });
+    }
+
+    private void finishSuccess(String message) {
+        clearJob();
+        status.setText(message);
+        compress.setEnabled(selected != null);
+    }
+
+    private void finishFailure(String message) {
+        clearJob();
+        status.setText(message);
+        compress.setEnabled(selected != null);
+    }
+
+    private void finishCancelled() {
+        deleteQuietly(temporaryOutput);
+        clearJob();
+        status.setText("فشرده‌سازی لغو شد؛ خروجی موقت پاک شد.");
+        compress.setEnabled(selected != null);
+    }
+
+    private void clearJob() {
+        mainHandler.removeCallbacks(progressPoll);
+        transformer = null;
+        jobActive = false;
+        cancelRequested = false;
+        cancel.setEnabled(false);
+        temporaryOutput = null;
+    }
+
+    private static void deleteQuietly(File file) {
+        if (file != null && file.exists() && !file.delete()) {
+            Log.w(TAG, "Could not delete temporary file: " + file);
+        }
+    }
+
+    private static String safeMessage(Throwable error) {
+        String message = error == null ? null : error.getMessage();
+        return message == null || message.trim().isEmpty()
+                ? "خطای نامشخص"
+                : message;
+    }
+
+    @Override
+    protected void onDestroy() {
+        mainHandler.removeCallbacks(progressPoll);
+
+        if (isFinishing()) {
+            Transformer current = transformer;
+            if (current != null) {
+                try {
+                    current.cancel();
+                } catch (RuntimeException ignored) {
+                    // Activity is finishing.
+                }
+            }
+            executor.shutdown();
+        }
+
+        super.onDestroy();
     }
 }
